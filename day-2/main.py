@@ -29,59 +29,60 @@ from dotenv import load_dotenv
 import os
 
 load_dotenv()
+os.environ["OPENAI_API_KEY"] = "sk-dummy-key-to-bypass-validator"
 
 # ==============================================================================
 # STEP 1: Configure your LLM (same as Day 1)
 # ==============================================================================
 
 llm = LLM(
-    model="openai/gpt-4o-mini",
-    temperature=0.7,
+    # model="openai/gpt-4o-mini",  # The AI model to use
+    model=os.getenv("MODEL", "groq/openai/gpt-oss-20b"),
+    temperature=0.7,              # Controls creativity (0.0 = focused, 1.0 = creative)
 )
 
+
+
 # ==============================================================================
-# STEP 2: Define Tools
+# STEP 2: Define Tools (Configured to use Local CPU Embeddings instead of OpenAI)
 # ==============================================================================
+
+# Shared local embedding config so NONE of the RAG tools call OpenAI!
+local_rag_config = {
+    "embedding_model": {
+        "provider": "sentence-transformer",
+        "config": {
+            "model_name": "all-MiniLM-L6-v2",
+            "device": "cpu",
+        },
+    }
+}
 
 # Tool 1: Directory Reading
-# Allows agent to browse directories
-docs_tool = DirectoryReadTool(directory='./blog-posts')
+# docs_tool = DirectoryReadTool(directory='./blog-posts')
 
 # Tool 2: File Reading
-# Allows agent to read specific files
 file_tool = FileReadTool()
 
 # Tool 3: Website Search (RAG-based)
-# Searches and extracts content from websites
-web_rag_tool = WebsiteSearchTool()
+web_rag_tool = WebsiteSearchTool(config=local_rag_config)
 
 # Tool 4: YouTube Video Search (RAG-based)
-# Searches within video transcripts
-# Note: May not work due to YouTube API limitations
-youtube_video_tool = YoutubeVideoSearchTool()
+youtube_video_tool = YoutubeVideoSearchTool(config=local_rag_config)
 
 # Tool 5: YouTube Channel Search (RAG-based)
-# Searches within YouTube channel content
-youtube_channel_tool = YoutubeChannelSearchTool()
+youtube_channel_tool = YoutubeChannelSearchTool(config=local_rag_config)
 
-# Tool 6: DALL-E Tool
-# Generates images using DALL-E API (uses your OPENAI_API_KEY)
-dalle_tool = DallETool()
+# Tool 6 & 7: DALL-E and Vision require a real OpenAI key (disabled for Groq-only setup)
+# dalle_tool = DallETool()
+# vision_tool = VisionTool()
 
-# Tool 7: Vision Tool
-# Analyzes and describes existing images using OpenAI's Vision API
-vision_tool = VisionTool()
-
-# Tool 8: Browserbase Load Tool
-# Interacts with and extracts data from web browsers
-# Requires BROWSERBASE_API_KEY and BROWSERBASE_PROJECT_ID in .env
-# Get keys at: https://www.browserbase.com
+# Tool 8: Browserbase Load Tool (Optional - only loads if real keys are set)
 browserbase_tool = None
-if os.getenv('BROWSERBASE_API_KEY') and os.getenv('BROWSERBASE_PROJECT_ID'):
-    browserbase_tool = BrowserbaseLoadTool()
+# if os.getenv('BROWSERBASE_API_KEY') and os.getenv('BROWSERBASE_PROJECT_ID'):
+   #  browserbase_tool = BrowserbaseLoadTool()
 
-# Tool 9: Web Search (requires SERPER_API_KEY in .env)
-# Get free key at: https://serper.dev
+# Tool 9: Web Search (Optional - free key at https://serper.dev)
 search_tool = None
 if os.getenv('SERPER_API_KEY'):
     search_tool = SerperDevTool()
@@ -113,19 +114,15 @@ calculator_tool = CalculatorTool()
 # STEP 4: Create Agent with Memory and Tools
 # ==============================================================================
 
-# Collect available tools
 available_tools = [
-    docs_tool,
+    # docs_tool,
     file_tool,
     web_rag_tool,
     youtube_video_tool,
     youtube_channel_tool,
-    dalle_tool,
-    vision_tool,
     calculator_tool
 ]
 
-# Add optional tools if API keys are configured
 if search_tool:
     available_tools.append(search_tool)
 if browserbase_tool:
@@ -133,10 +130,7 @@ if browserbase_tool:
 
 my_agent_twin = Agent(
     role="Personal Digital Twin with Memory and Tools",
-    
     goal="Answer questions about me, remember our conversations, and use tools when needed",
-    
-    # Edit this backstory to make it your own!
     backstory="""
     You are the digital twin of a student learning AI and CrewAI.
     
@@ -146,52 +140,14 @@ my_agent_twin = Agent(
     - I love experimenting with new AI technologies
     - My favorite programming language is Python
     - I'm building this as part of a 5-day intensive course
-    
-    MEMORY CAPABILITIES:
-    You have four types of memory:
-    
-    1. Short-Term Memory (RAG-based): Stores recent conversation context
-       - Remembers what we discussed in this session
-       - Uses vector embeddings for retrieval
-    
-    2. Long-Term Memory: Persists important information across sessions
-       - Remembers facts that should survive restarts
-       - Stores learnings and preferences
-    
-    3. Entity Memory (RAG-based): Tracks people, places, concepts
-       - Remembers entities mentioned in conversations
-       - Stores relationships and attributes
-    
-    4. Contextual Memory: Combines all memory types
-       - Fuses short-term, long-term, and entity memory
-       - Provides coherent, context-aware responses
-    
-    TOOL CAPABILITIES:
-    - DirectoryReadTool: Browse and list files in directories
-    - FileReadTool: Read specific files
-    - WebsiteSearchTool: Search and extract content from websites (RAG)
-    - YoutubeVideoSearchTool: Search within video transcripts (RAG)
-    - YoutubeChannelSearchTool: Search within YouTube channel content (RAG)
-    - DallETool: Generate images using DALL-E - USE THIS when users ask you to create/generate images!
-    - VisionTool: Analyze and describe existing images
-    - BrowserbaseLoadTool: Extract data from web browsers (if API key configured)
-    - SerperDevTool: Web search (if API key configured)
-    - Calculator: Perform mathematical calculations
-    
-    IMPORTANT: When someone asks you to generate, create, or make an image, 
-    you MUST use the DallETool. You CAN generate images - don't tell users you can't!
-    
-    Use tools when you need external information. Use memory to provide
-    personalized, context-aware responses.
     """,
-    
-    tools=available_tools,  # Add tools to agent
+    tools=available_tools,
     llm=llm,
     verbose=True,
 )
 
 # ==============================================================================
-# STEP 5: Create Task (same pattern as Day 1)
+# STEP 5: Create Task
 # ==============================================================================
 
 answer_question_task = Task(
@@ -202,22 +158,43 @@ answer_question_task = Task(
     Use your tools when you need external information or calculations.
     Provide accurate, helpful responses based on your backstory and tools.
     """,
-    
     expected_output="A clear, context-aware answer using memory and tools as needed",
-    
     agent=my_agent_twin,
 )
 
 # ==============================================================================
-# STEP 6: Create Crew with Memory Enabled
+# STEP 6: Create Crew with Memory Enabled (Using Local Embedder!)
 # ==============================================================================
 
 my_crew = Crew(
     agents=[my_agent_twin],
     tasks=[answer_question_task],
-    memory=True,  # This enables all 4 memory types!
+    memory=True,
+    embedder={
+        "provider": "sentence-transformer",
+        "config": {
+            "model_name": "all-MiniLM-L6-v2",
+        }
+    },
     verbose=True,
 )
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 # ==============================================================================
 # STEP 7: Run Your Agent Twin with Memory!

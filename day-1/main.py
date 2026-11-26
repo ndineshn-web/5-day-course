@@ -10,6 +10,7 @@ Students: Edit the BACKSTORY section to create your own personal agent!
 
 from crewai import Agent, Task, Crew, LLM
 from dotenv import load_dotenv
+import os
 
 # Load environment variables from .env file
 load_dotenv()
@@ -21,7 +22,8 @@ load_dotenv()
 # Make sure to set your OPENAI_API_KEY in the .env file!
 
 llm = LLM(
-    model="openai/gpt-4o-mini",  # The AI model to use
+    # model="openai/gpt-4o-mini",  # The AI model to use
+    model=os.getenv("MODEL", "groq/openai/gpt-oss-20b"),
     temperature=0.7,              # Controls creativity (0.0 = focused, 1.0 = creative)
 )
 

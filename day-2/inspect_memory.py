@@ -2,119 +2,121 @@
 Memory Inspector - View what your CrewAI agent has stored
 ==========================================================
 
-This script helps you see what your agent remembers.
+Updated for CrewAI v1.15+ unified memory storage format.
 """
 
-import os
-import json
+import shutil
+import sqlite3
+import sys
 from pathlib import Path
 
-def inspect_memory():
-    """Display contents of CrewAI memory storage."""
-    
-    # Get actual CrewAI storage location
+
+def get_storage_dir() -> Path:
+    """Resolve the CrewAI storage directory without deprecation warnings."""
     try:
-        from crewai.utilities.paths import db_storage_path
-        memory_dir = Path(db_storage_path())
-    except:
-        # Fallback to local db if import fails
-        memory_dir = Path("db")
-    
+        from crewai_core.paths import db_storage_path
+        return Path(db_storage_path())
+    except ImportError:
+        try:
+            from crewai.utilities.paths import db_storage_path
+            return Path(db_storage_path())
+        except Exception:
+            return Path("db")
+
+
+def inspect_sqlite_db(db_path: Path):
+    """Print summary of tables and row counts inside a SQLite database."""
+    size_kb = db_path.stat().st_size / 1024
+    print(f"  File: {db_path.name} ({size_kb:.2f} KB)")
+    try:
+        conn = sqlite3.connect(str(db_path))
+        cursor = conn.cursor()
+        cursor.execute("SELECT name FROM sqlite_master WHERE type='table';")
+        tables = [row[0] for row in cursor.fetchall() if not row[0].startswith("sqlite_")]
+        for table in tables:
+            cursor.execute(f"SELECT COUNT(*) FROM '{table}';")
+            count = cursor.fetchone()[0]
+            print(f"    - Table '{table}': {count} record(s)")
+            if count > 0:
+                cursor.execute(f"SELECT * FROM '{table}' LIMIT 3;")
+                for row in cursor.fetchall():
+                    preview = str(row)[:110] + ("..." if len(str(row)) > 110 else "")
+                    print(f"      * {preview}")
+        conn.close()
+    except Exception as e:
+        print(f"    - Could not read tables: {e}")
+
+
+def inspect_memory():
+    """Display contents of CrewAI v1.15+ memory storage."""
+    memory_dir = get_storage_dir()
+
     if not memory_dir.exists():
         print("\nNo memory storage found yet.")
         print("Run main.py and have a conversation first!\n")
         return
-    
-    print("\n" + "="*70)
-    print("CrewAI Memory Storage Inspector")
-    print("="*70 + "\n")
-    
+
+    print("\n" + "=" * 70)
+    print("CrewAI Memory Storage Inspector (v1.15+ Format)")
+    print("=" * 70 + "\n")
     print(f"Storage Location: {memory_dir}\n")
-    
-    # Check for long-term memory database
-    ltm_db = memory_dir / "long_term_memory_storage.db"
-    if ltm_db.exists():
-        size_kb = ltm_db.stat().st_size / 1024
-        print(f"Long-Term Memory Database:")
-        print(f"  File: {ltm_db.name}")
-        print(f"  Size: {size_kb:.2f} KB")
-        
-        try:
-            import sqlite3
-            conn = sqlite3.connect(str(ltm_db))
-            cursor = conn.cursor()
-            cursor.execute("SELECT name FROM sqlite_master WHERE type='table';")
-            tables = cursor.fetchall()
-            print(f"  Tables: {len(tables)}")
-            conn.close()
-        except:
-            pass
-    
-    # Check task outputs database
-    task_db = memory_dir / "latest_kickoff_task_outputs.db"
-    if task_db.exists():
-        size_kb = task_db.stat().st_size / 1024
-        print(f"\nTask Outputs Database:")
-        print(f"  File: {task_db.name}")
-        print(f"  Size: {size_kb:.2f} KB")
-    
-    # Check memory directories
-    memory_types = {
-        "short_term": "Short-Term Memory (ChromaDB)",
-        "entities": "Entity Memory (ChromaDB)", 
-        "long_term_memory": "Long-Term Memory (ChromaDB)"
-    }
-    
-    print("\nMemory Directories:")
-    for dir_name, description in memory_types.items():
-        dir_path = memory_dir / dir_name
-        if dir_path.exists():
-            files = list(dir_path.rglob("*"))
-            file_count = len([f for f in files if f.is_file()])
-            print(f"  {description}:")
-            print(f"    Location: {dir_name}/")
-            print(f"    Files: {file_count}")
-        else:
-            print(f"  {description}: Not created yet")
-    
-    print("\n" + "="*70)
-    print("\nMemory System Status:")
-    print("  - Short-Term Memory: Stores recent conversation context (RAG)")
-    print("  - Long-Term Memory: Preserves insights across sessions")
-    print("  - Entity Memory: Tracks people, places, concepts (RAG)")
-    print("  - Contextual Memory: Combines all memory types")
-    print("\nNote: Memory is stored as vector embeddings and SQLite databases")
-    print("="*70 + "\n")
+
+    # 1. Scan all SQLite databases (Unified Memory, Long-Term Memory, Task Outputs)
+    db_files = sorted(memory_dir.rglob("*.db")) + sorted(memory_dir.rglob("*.sqlite*"))
+    print("SQLite Databases:")
+    if db_files:
+        for db_file in db_files:
+            inspect_sqlite_db(db_file)
+    else:
+        print("  No SQLite databases found yet.")
+
+    # 2. Scan vector/Qdrant storage directories & files
+    subdirs = [d for d in memory_dir.iterdir() if d.is_dir()]
+    print("\nVector & Sub-Storage Directories:")
+    if subdirs:
+        for subdir in sorted(subdirs):
+            files = [f for f in subdir.rglob("*") if f.is_file()]
+            total_kb = sum(f.stat().st_size for f in files) / 1024
+            print(f"  Directory: {subdir.name}/ ({len(files)} files, {total_kb:.2f} KB)")
+    else:
+        print("  No vector subdirectories created yet.")
+
+    # 3. Check if unified memory has actually been populated
+    has_memory = any(
+        f.name not in ("latest_kickoff_task_outputs.db",)
+        for f in memory_dir.rglob("*")
+        if f.is_file()
+    )
+
+    print("\n" + "=" * 70)
+    if has_memory:
+        print("Status: ACTIVE — Unified memory storage detected!")
+    else:
+        print("Status: EMPTY — Only task output logs exist so far.")
+        print("Make sure main.py completes a full run without errors.")
+    print("=" * 70 + "\n")
+
 
 def clear_memory():
     """Clear all stored memory (use with caution!)."""
-    
-    # Get actual CrewAI storage location
-    try:
-        from crewai.utilities.paths import db_storage_path
-        memory_dir = Path(db_storage_path())
-    except:
-        memory_dir = Path("db")
-    
+    memory_dir = get_storage_dir()
+
     if not memory_dir.exists():
         print("\nNo memory to clear.\n")
         return
-    
-    response = input("\nAre you sure you want to clear all memory? (yes/no): ")
-    
-    if response.lower() == 'yes':
-        import shutil
+
+    response = input(f"\nAre you sure you want to clear all memory in {memory_dir}? (yes/no): ")
+
+    if response.lower() == "yes":
         shutil.rmtree(memory_dir)
         print("\nMemory cleared! Agent will start fresh next time.\n")
     else:
         print("\nCancelled.\n")
 
+
 if __name__ == "__main__":
-    import sys
-    
     if len(sys.argv) > 1 and sys.argv[1] == "clear":
         clear_memory()
     else:
         inspect_memory()
-        print("\nTip: Run 'python inspect_memory.py clear' to reset all memory\n")
-
+        print("Tip: Run 'python inspect_memory.py clear' to reset all memory\n")
